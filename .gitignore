@@ -1,0 +1,46 @@
+# Compiled VPK outputs & Valve asset backups (never commit copyrighted game assets)
+dist/
+grimoire-orig-backups/
+backup-pre-crt-*/
+*.vpk
+*.bak
+
+# Personal / machine-specific & archived falsified scripts
+restore-non-crt.sh
+firefox-cleanup.sh
+patch_ntdll_mxcsr.py
+run_mxcsr_ab.sh
+
+# Profiling & benchmark outputs
+bench_logs/
+diag_logs/
+perf_profile*/
+*.perf
+*.data
+*.data.old
+*.csv
+*.log
+*.jsonl
+
+# Heroic Mesa RADV build artifacts, tarballs, PGO profiles & compiled binaries
+heroic_builds/mesa-*/
+heroic_builds/*.tar.*
+heroic_builds/.mesa-venv/
+heroic_builds/build_pgo_*/
+heroic_builds/pgo_raw/
+heroic_builds/radv_heroic/
+heroic_builds/*.profdata
+heroic_builds/*.profraw
+heroic_builds/stage1_icd.json
+
+# scx_source2 generated BPF headers & compiled binaries (rebuilt locally via `make`)
+heroic_builds/scx_source2/vmlinux.h
+heroic_builds/scx_source2/*.skel.h
+heroic_builds/scx_source2/*.bpf.o
+heroic_builds/scx_source2/scx_source2
+
+# Python cache
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/

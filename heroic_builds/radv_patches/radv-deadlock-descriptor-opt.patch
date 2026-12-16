@@ -1,0 +1,320 @@
+--- a/src/amd/vulkan/radv_descriptor_pool.h
++++ b/src/amd/vulkan/radv_descriptor_pool.h
+@@ -20,6 +20,9 @@
+ #define RADV_POOL_HEAP_OFFSET 32
+ 
+ struct radv_descriptor_set;
++struct radv_descriptor_set_layout;
++
++#define RADV_POOL_INLINE_LAYOUT_CACHE 32
+ 
+ struct radv_descriptor_pool {
+    struct vk_object_base base;
+@@ -39,6 +42,15 @@
+ 
+    uint32_t entry_count;
+    uint32_t max_entry_count;
++
++   /* Per-pool deduplicated layout ref cache for linear (non-freeable) pools:
++    * eliminates cross-core atomic lock-addl/subl contention on layout->vk.ref_cnt.
++    */
++   struct radv_descriptor_set_layout *last_held_layout;
++   struct radv_descriptor_set_layout **held_layouts;
++   uint32_t held_layout_count;
++   uint32_t held_layout_cap;
++   struct radv_descriptor_set_layout *held_layouts_inline[RADV_POOL_INLINE_LAYOUT_CACHE];
+ };
+ 
+ VK_DEFINE_NONDISP_HANDLE_CASTS(radv_descriptor_pool, base, VkDescriptorPool, VK_OBJECT_TYPE_DESCRIPTOR_POOL)
+--- a/src/amd/vulkan/radv_descriptor_pool.c
++++ b/src/amd/vulkan/radv_descriptor_pool.c
+@@ -26,9 +26,13 @@
+    } else {
+       list_for_each_entry_safe (struct radv_descriptor_set, set, &pool->sets, link) {
+          list_del(&set->link);
+-         vk_descriptor_set_layout_unref(&device->vk, &set->header.layout->vk);
+          vk_object_base_finish(&set->header.base);
+       }
++      for (uint32_t i = 0; i < pool->held_layout_count; i++) {
++         vk_descriptor_set_layout_unref(&device->vk, &pool->held_layouts[i]->vk);
++      }
++      pool->held_layout_count = 0;
++      pool->last_held_layout = NULL;
+    }
+ }
+ 
+@@ -37,6 +41,10 @@
+                              struct radv_descriptor_pool *pool)
+ {
+    radv_destroy_descriptor_pool_entries(device, pool);
++
++   if (pool->held_layouts && pool->held_layouts != pool->held_layouts_inline)
++      free(pool->held_layouts);
++   pool->held_layouts = NULL;
+ 
+    if (!pool->host_memory_base && pool->size)
+       util_vma_heap_finish(&pool->bo_heap);
+@@ -154,6 +162,11 @@
+ 
+    list_inithead(&pool->sets);
+ 
++   pool->held_layouts = pool->held_layouts_inline;
++   pool->held_layout_cap = RADV_POOL_INLINE_LAYOUT_CACHE;
++   pool->held_layout_count = 0;
++   pool->last_held_layout = NULL;
++
+    if (!(pCreateInfo->flags & VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT)) {
+       pool->host_memory_base = (uint8_t *)pool + sizeof(struct radv_descriptor_pool);
+       pool->host_memory_ptr = pool->host_memory_base;
+--- a/src/amd/vulkan/radv_descriptor_set.c
++++ b/src/amd/vulkan/radv_descriptor_set.c
+@@ -477,7 +477,45 @@
+       }
+    }
+ 
+-   vk_descriptor_set_layout_ref(&layout->vk);
++   if (pool->host_memory_base) {
++      if (unlikely(pool->last_held_layout != layout)) {
++         bool found = false;
++         for (uint32_t k = 0; k < pool->held_layout_count; k++) {
++            if (pool->held_layouts[k] == layout) {
++               found = true;
++               break;
++            }
++         }
++         if (unlikely(!found)) {
++            if (unlikely(pool->held_layout_count == pool->held_layout_cap)) {
++               uint32_t new_cap = pool->held_layout_cap * 2;
++               struct radv_descriptor_set_layout **new_arr;
++               if (pool->held_layouts == pool->held_layouts_inline) {
++                  new_arr = malloc(new_cap * sizeof(*new_arr));
++                  if (new_arr)
++                     memcpy(new_arr, pool->held_layouts_inline, pool->held_layout_count * sizeof(*new_arr));
++               } else {
++                  new_arr = realloc(pool->held_layouts, new_cap * sizeof(*new_arr));
++               }
++               if (unlikely(!new_arr)) {
++                  list_del(&set->link);
++                  pool->entry_count--;
++                  pool->current_offset -= set->header.size;
++                  vk_object_base_finish(&set->header.base);
++                  pool->host_memory_ptr -= mem_size;
++                  return vk_error(device, VK_ERROR_OUT_OF_HOST_MEMORY);
++               }
++               pool->held_layouts = new_arr;
++               pool->held_layout_cap = new_cap;
++            }
++            pool->held_layouts[pool->held_layout_count++] = layout;
++            vk_descriptor_set_layout_ref(&layout->vk);
++         }
++         pool->last_held_layout = layout;
++      }
++   } else {
++      vk_descriptor_set_layout_ref(&layout->vk);
++   }
+    *out_set = set;
+    return VK_SUCCESS;
+ }
+--- a/src/amd/vulkan/radv_descriptor_update_template.c
++++ b/src/amd/vulkan/radv_descriptor_update_template.c
+@@ -141,81 +141,125 @@
+ {
+    VK_FROM_HANDLE(radv_descriptor_update_template, templ, descriptorUpdateTemplate);
+    const struct radv_physical_device *pdev = radv_device_physical(device);
+-   uint32_t i;
+-
+-   for (i = 0; i < templ->entry_count; ++i) {
+-      uint32_t *pDst = set->header.mapped_ptr + templ->entry[i].dst_offset;
+-      const uint8_t *pSrc = ((const uint8_t *)pData) + templ->entry[i].src_offset;
+-      uint32_t j;
+-
+-      if (templ->entry[i].descriptor_type == VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK) {
+-         memcpy((uint8_t *)pDst, pSrc, templ->entry[i].descriptor_count);
+-         continue;
+-      }
+-
+-      for (j = 0; j < templ->entry[i].descriptor_count; ++j) {
+-         switch (templ->entry[i].descriptor_type) {
+-         case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC:
+-         case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC: {
+-            const unsigned idx = templ->entry[i].dst_offset + j;
+-            assert(!(set->header.layout->flags & VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT));
+-            radv_write_dynamic_buffer_descriptor(set->header.dynamic_descriptors + idx,
+-                                                 (struct VkDescriptorBufferInfo *)pSrc);
+-            break;
+-         }
+-         case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
+-         case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
+-            radv_write_buffer_descriptor_impl(device, templ->entry[i].descriptor_type, pDst,
+-                                              (struct VkDescriptorBufferInfo *)pSrc);
+-            break;
+-         case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER:
+-         case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER:
+-            radv_write_texel_buffer_descriptor(pDst, *(VkBufferView *)pSrc);
+-            break;
+-         case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:
+-            radv_write_image_descriptor(pDst, RADV_STORAGE_IMAGE_DESC_SIZE, templ->entry[i].descriptor_type,
+-                                        (struct VkDescriptorImageInfo *)pSrc);
+-            break;
+-         case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
+-         case VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT:
+-            radv_write_image_descriptor(pDst, radv_get_sampled_image_desc_size(pdev), templ->entry[i].descriptor_type,
+-                                        (struct VkDescriptorImageInfo *)pSrc);
+-            break;
+-         case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER: {
+-            if (templ->entry[i].has_ycbcr_sampler) {
+-               radv_write_image_descriptor_ycbcr(device, pDst, (struct VkDescriptorImageInfo *)pSrc, true);
++   const uint32_t entry_count = templ->entry_count;
++   uint32_t *const mapped_ptr = set->header.mapped_ptr;
++   const uint8_t *const data_bytes = (const uint8_t *)pData;
++
++   for (uint32_t i = 0; i < entry_count; ++i) {
++      const struct radv_descriptor_update_template_entry *const e = &templ->entry[i];
++      uint32_t *pDst = mapped_ptr + e->dst_offset;
++      const uint8_t *pSrc = data_bytes + e->src_offset;
++      const uint32_t count = e->descriptor_count;
++      const size_t src_stride = e->src_stride;
++      const uint32_t dst_stride = e->dst_stride;
++
++      switch (e->descriptor_type) {
++      case VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK:
++         memcpy((uint8_t *)pDst, pSrc, count);
++         break;
++
++      case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
++      case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
++         for (uint32_t j = 0; j < count; ++j) {
++            radv_write_buffer_descriptor_impl(device, e->descriptor_type, pDst,
++                                              (const struct VkDescriptorBufferInfo *)pSrc);
++            pSrc += src_stride;
++            pDst += dst_stride;
++         }
++         break;
++
++      case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
++      case VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT: {
++         const uint32_t desc_size = radv_get_sampled_image_desc_size(pdev);
++         for (uint32_t j = 0; j < count; ++j) {
++            radv_write_image_descriptor(pDst, desc_size, e->descriptor_type,
++                                        (const struct VkDescriptorImageInfo *)pSrc);
++            pSrc += src_stride;
++            pDst += dst_stride;
++         }
++         break;
++      }
++
++      case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER: {
++         const bool has_sampler = e->has_sampler;
++         const bool has_ycbcr = e->has_ycbcr_sampler;
++         const uint8_t *imm_samplers = cmd_buffer ? e->immutable_samplers : NULL;
++         const uint32_t sampler_offset = imm_samplers ? radv_get_combined_image_sampler_offset(pdev) : 0;
++         for (uint32_t j = 0; j < count; ++j) {
++            if (unlikely(has_ycbcr)) {
++               radv_write_image_descriptor_ycbcr(device, pDst, (const struct VkDescriptorImageInfo *)pSrc, true);
+             } else {
+-               radv_write_combined_image_sampler_descriptor(device, pDst, templ->entry[i].descriptor_type,
+-                                                            (struct VkDescriptorImageInfo *)pSrc,
+-                                                            templ->entry[i].has_sampler);
+-            }
+-
+-            if (cmd_buffer && templ->entry[i].immutable_samplers) {
+-               const uint32_t sampler_offset = radv_get_combined_image_sampler_offset(pdev);
+-
+-               memcpy((char *)pDst + sampler_offset, templ->entry[i].immutable_samplers + RADV_SAMPLER_DESC_SIZE * j,
++               radv_write_combined_image_sampler_descriptor(device, pDst, e->descriptor_type,
++                                                            (const struct VkDescriptorImageInfo *)pSrc,
++                                                            has_sampler);
++            }
++            if (unlikely(imm_samplers != NULL)) {
++               memcpy((char *)pDst + sampler_offset, imm_samplers + RADV_SAMPLER_DESC_SIZE * j,
+                       RADV_SAMPLER_DESC_SIZE);
+             }
+-            break;
+-         }
+-         case VK_DESCRIPTOR_TYPE_SAMPLER:
+-            if (templ->entry[i].has_sampler) {
+-               const VkDescriptorImageInfo *pImageInfo = (struct VkDescriptorImageInfo *)pSrc;
++            pSrc += src_stride;
++            pDst += dst_stride;
++         }
++         break;
++      }
++
++      case VK_DESCRIPTOR_TYPE_SAMPLER: {
++         const bool has_sampler = e->has_sampler;
++         const uint8_t *imm_samplers = cmd_buffer ? e->immutable_samplers : NULL;
++         for (uint32_t j = 0; j < count; ++j) {
++            if (has_sampler) {
++               const VkDescriptorImageInfo *pImageInfo = (const VkDescriptorImageInfo *)pSrc;
+                radv_write_sampler_descriptor(pDst, pImageInfo->sampler);
+-            } else if (cmd_buffer && templ->entry[i].immutable_samplers)
+-               memcpy(pDst, templ->entry[i].immutable_samplers + RADV_SAMPLER_DESC_SIZE * j, RADV_SAMPLER_DESC_SIZE);
+-            break;
+-         case VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR: {
++            } else if (imm_samplers) {
++               memcpy(pDst, imm_samplers + RADV_SAMPLER_DESC_SIZE * j, RADV_SAMPLER_DESC_SIZE);
++            }
++            pSrc += src_stride;
++            pDst += dst_stride;
++         }
++         break;
++      }
++
++      case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:
++         for (uint32_t j = 0; j < count; ++j) {
++            radv_write_image_descriptor(pDst, RADV_STORAGE_IMAGE_DESC_SIZE, e->descriptor_type,
++                                        (const struct VkDescriptorImageInfo *)pSrc);
++            pSrc += src_stride;
++            pDst += dst_stride;
++         }
++         break;
++
++      case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC:
++      case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC: {
++         assert(!(set->header.layout->flags & VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT));
++         struct radv_descriptor_range *dyn = set->header.dynamic_descriptors + e->dst_offset;
++         for (uint32_t j = 0; j < count; ++j) {
++            radv_write_dynamic_buffer_descriptor(dyn + j, (const struct VkDescriptorBufferInfo *)pSrc);
++            pSrc += src_stride;
++         }
++         break;
++      }
++
++      case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER:
++      case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER:
++         for (uint32_t j = 0; j < count; ++j) {
++            radv_write_texel_buffer_descriptor(pDst, *(const VkBufferView *)pSrc);
++            pSrc += src_stride;
++            pDst += dst_stride;
++         }
++         break;
++
++      case VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR:
++         for (uint32_t j = 0; j < count; ++j) {
+             VK_FROM_HANDLE(vk_acceleration_structure, accel_struct, *(const VkAccelerationStructureKHR *)pSrc);
+             radv_write_accel_struct_descriptor(device, pDst,
+                                                accel_struct ? vk_acceleration_structure_get_va(accel_struct) : 0);
+-            break;
+-         }
+-         default:
+-            break;
+-         }
+-         pSrc += templ->entry[i].src_stride;
+-         pDst += templ->entry[i].dst_stride;
++            pSrc += src_stride;
++            pDst += dst_stride;
++         }
++         break;
++
++      default:
++         break;
+       }
+    }
+ }
+@@ -237,5 +281,6 @@
+    VK_FROM_HANDLE(radv_device, device, _device);
+    VK_FROM_HANDLE(radv_descriptor_set, set, descriptorSet);
+ 
++   assume(set != NULL);
+    radv_update_descriptor_set_with_template_impl(device, NULL, set, descriptorUpdateTemplate, pData);
+ }
