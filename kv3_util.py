@@ -23,6 +23,16 @@ try:
 except ImportError:
     _zstd = None
 
+try:
+    import zstandard as _zstandard
+except ImportError:
+    _zstandard = None
+
+try:
+    import lz4.block as _py_lz4_block
+except ImportError:
+    _py_lz4_block = None
+
 
 def _load_cdll(names: List[str]) -> Optional[ctypes.CDLL]:
     for n in names:
@@ -42,12 +52,30 @@ _LIBLZ4 = _load_cdll([
     "/usr/lib/liblz4.so.1",
     "/usr/lib/x86_64-linux-gnu/liblz4.so.1",
     "/usr/lib64/liblz4.so.1",
+    "liblz4.dll",
+    "lz4.dll",
 ])
-if _LIBLZ4 is None:
-    raise RuntimeError("Could not load liblz4.so.1 (install lz4 or run via the AppImage)")
+if _LIBLZ4 is not None:
+    _LIBLZ4.LZ4_decompress_safe.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int, ctypes.c_int]
+    _LIBLZ4.LZ4_decompress_safe.restype = ctypes.c_int
+    _LIBLZ4.LZ4_decompress_safe_usingDict.argtypes = [
+        ctypes.c_char_p,
+        ctypes.c_char_p,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_int,
+    ]
+    _LIBLZ4.LZ4_decompress_safe_usingDict.restype = ctypes.c_int
+    _LIBLZ4.LZ4_compressBound.argtypes = [ctypes.c_int]
+    _LIBLZ4.LZ4_compressBound.restype = ctypes.c_int
+    _LIBLZ4.LZ4_compress_default.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int, ctypes.c_int]
+    _LIBLZ4.LZ4_compress_default.restype = ctypes.c_int
+elif _py_lz4_block is None:
+    raise RuntimeError("Could not load liblz4 (install system lz4 or `pip install lz4`)")
 
 _LIBZSTD = None
-if _zstd is None:
+if _zstd is None and _zstandard is None:
     _LIBZSTD = _load_cdll([
         os.environ.get("DEADLOCK_LIBZSTD", ""),
         "libzstd.so.1",
@@ -55,27 +83,14 @@ if _zstd is None:
         "/usr/lib/libzstd.so.1",
         "/usr/lib/x86_64-linux-gnu/libzstd.so.1",
         "/usr/lib64/libzstd.so.1",
+        "libzstd.dll",
+        "zstd.dll",
     ])
     if _LIBZSTD is not None:
         _LIBZSTD.ZSTD_decompress.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t]
         _LIBZSTD.ZSTD_decompress.restype = ctypes.c_size_t
         _LIBZSTD.ZSTD_isError.argtypes = [ctypes.c_size_t]
         _LIBZSTD.ZSTD_isError.restype = ctypes.c_uint
-_LIBLZ4.LZ4_decompress_safe.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int, ctypes.c_int]
-_LIBLZ4.LZ4_decompress_safe.restype = ctypes.c_int
-_LIBLZ4.LZ4_decompress_safe_usingDict.argtypes = [
-    ctypes.c_char_p,
-    ctypes.c_char_p,
-    ctypes.c_int,
-    ctypes.c_int,
-    ctypes.c_char_p,
-    ctypes.c_int,
-]
-_LIBLZ4.LZ4_decompress_safe_usingDict.restype = ctypes.c_int
-_LIBLZ4.LZ4_compressBound.argtypes = [ctypes.c_int]
-_LIBLZ4.LZ4_compressBound.restype = ctypes.c_int
-_LIBLZ4.LZ4_compress_default.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int, ctypes.c_int]
-_LIBLZ4.LZ4_compress_default.restype = ctypes.c_int
 
 KV3_V4_MAGIC = b"\x043VK"
 KV3_V5_MAGIC = b"\x053VK"
@@ -201,28 +216,42 @@ class KV3Document:
 
 
 def _lz4_decompress(src: bytes, uncomp_size: int, dict_buf: bytes = b"") -> bytes:
-    out = ctypes.create_string_buffer(uncomp_size)
+    if _LIBLZ4 is not None:
+        out = ctypes.create_string_buffer(uncomp_size)
+        if dict_buf:
+            n = _LIBLZ4.LZ4_decompress_safe_usingDict(src, out, len(src), uncomp_size, dict_buf, len(dict_buf))
+        else:
+            n = _LIBLZ4.LZ4_decompress_safe(src, out, len(src), uncomp_size)
+        if n != uncomp_size:
+            raise ValueError(f"LZ4 decompress failed: got {n}, expected {uncomp_size}")
+        return out.raw
+    assert _py_lz4_block is not None
     if dict_buf:
-        n = _LIBLZ4.LZ4_decompress_safe_usingDict(src, out, len(src), uncomp_size, dict_buf, len(dict_buf))
+        out_b = _py_lz4_block.decompress(src, uncompressed_size=uncomp_size, dict=dict_buf)
     else:
-        n = _LIBLZ4.LZ4_decompress_safe(src, out, len(src), uncomp_size)
-    if n != uncomp_size:
-        raise ValueError(f"LZ4 decompress failed: got {n}, expected {uncomp_size}")
-    return out.raw
+        out_b = _py_lz4_block.decompress(src, uncompressed_size=uncomp_size)
+    if len(out_b) != uncomp_size:
+        raise ValueError(f"LZ4 decompress failed: got {len(out_b)}, expected {uncomp_size}")
+    return out_b
 
 
 def _lz4_compress(src: bytes) -> bytes:
-    bound = _LIBLZ4.LZ4_compressBound(len(src))
-    out = ctypes.create_string_buffer(bound)
-    n = _LIBLZ4.LZ4_compress_default(src, out, len(src), bound)
-    if n <= 0:
-        raise RuntimeError("LZ4 compress failed")
-    return out.raw[:n]
+    if _LIBLZ4 is not None:
+        bound = _LIBLZ4.LZ4_compressBound(len(src))
+        out = ctypes.create_string_buffer(bound)
+        n = _LIBLZ4.LZ4_compress_default(src, out, len(src), bound)
+        if n <= 0:
+            raise RuntimeError("LZ4 compress failed")
+        return out.raw[:n]
+    assert _py_lz4_block is not None
+    return _py_lz4_block.compress(src, store_size=False)
 
 
 def _zstd_decompress(src: bytes, uncomp_size: int) -> bytes:
     if _zstd is not None:
         out = _zstd.decompress(src)
+    elif _zstandard is not None:
+        out = _zstandard.ZstdDecompressor().decompress(src, max_output_size=uncomp_size)
     elif _LIBZSTD is not None:
         buf = ctypes.create_string_buffer(uncomp_size)
         rc = _LIBZSTD.ZSTD_decompress(buf, uncomp_size, src, len(src))
@@ -230,7 +259,7 @@ def _zstd_decompress(src: bytes, uncomp_size: int) -> bytes:
             raise RuntimeError(f"ZSTD_decompress failed (code={rc})")
         out = buf.raw[:rc]
     else:
-        raise RuntimeError("Neither Python 3.14 compression.zstd nor libzstd.so.1 is available")
+        raise RuntimeError("Neither Python 3.14 compression.zstd, zstandard, nor libzstd is available")
     if len(out) != uncomp_size:
         raise ValueError(f"ZSTD decompress size mismatch: got {len(out)}, expected {uncomp_size}")
     return out

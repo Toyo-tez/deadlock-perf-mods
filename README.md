@@ -6,18 +6,23 @@ This repo only ships scripts and source code. It reads your local Deadlock insta
 
 ---
 
-## Quick start (AppImage or Patcher GUI)
+## Quick start (AppImage, Windows EXE, or git clone)
 
-### Option 1: Download the Linux AppImage (easiest)
+### Option 1: Download a standalone release (easiest)
 
-Grab `Deadlock-Perf-Patcher-x86_64.AppImage` from the [Releases](https://github.com/unkarelian/deadlock-perf-mods/releases/latest) page, make it executable, and run it:
+Grab the build for your OS from the [Releases](https://github.com/unkarelian/deadlock-perf-mods/releases/latest) page:
 
-```bash
-chmod +x Deadlock-Perf-Patcher-x86_64.AppImage
-./Deadlock-Perf-Patcher-x86_64.AppImage
-```
+- **Linux (`Deadlock-Perf-Patcher-x86_64.AppImage`):**
+  ```bash
+  chmod +x Deadlock-Perf-Patcher-x86_64.AppImage
+  ./Deadlock-Perf-Patcher-x86_64.AppImage
+  ```
+- **Windows (`Deadlock-Perf-Patcher-Windows-x64.exe`):**
+  Download and double-click the `.exe`. It opens the local patcher UI in your browser, looks up your Steam library automatically, and disables Linux-only kernel/driver buttons.
 
-Python 3.14, `numpy`, and a fallback `liblz4` are bundled inside the AppImage, so you do not need to install any Python packages or clone this repo. Close Deadlock first, check the `citadel/` path (it scans Steam's `libraryfolders.vdf` automatically), pick which modules you want, and hit **Apply Selected Patches**. Helper scripts and built VPK backups are stored in `~/.local/share/deadlock-perf-mods` so your Steam launch wrapper keeps working after you close the AppImage.
+Python, `numpy`, and LZ4/ZSTD support are bundled inside both releases, so you do not need to install any packages or clone this repo. Close Deadlock first, check the `citadel/` path, pick which modules you want, and hit **Apply Selected Patches**.
+
+Before letting you run anything in the Linux Stack tab, the patcher checks your OS, GPU vendor, kernel (`sched_ext`, BTF, `dmem` cgroup), systemd/bootloader layout, and installed build tools, and locks out actions your setup does not support. On Linux AppImage runs, helper scripts and backups live in `~/.local/share/deadlock-perf-mods` so your Steam launch wrapper keeps working after you close the window.
 
 ### Option 2: Run from a git clone
 

@@ -87,6 +87,7 @@ for fn in \
     kv3_util.py \
     merge_perf_vpk.py \
     optimize_grimoire_vpks.py \
+    uninstall_mods.py \
     vpk_util.py \
     vtex_opt.py \
     deadlock-diag-wrap.sh \

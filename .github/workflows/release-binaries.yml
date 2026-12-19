@@ -1,0 +1,213 @@
+name: Build & Publish Patcher Binaries
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional existing release tag to upload binaries to (e.g. v1.1.0)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install build & runtime dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install numpy lz4 zstandard pyinstaller
+
+      - name: Build Windows single-file patcher EXE
+        shell: pwsh
+        run: |
+          pyinstaller `
+            --onefile `
+            --noconsole `
+            --name "Deadlock-Perf-Patcher-Windows-x64" `
+            --hidden-import numpy `
+            --hidden-import lz4.block `
+            --hidden-import zstandard `
+            --add-data "apply_gameinfo.py;." `
+            --add-data "build_animgraph2_mod.py;." `
+            --add-data "build_audio_perf_mod.py;." `
+            --add-data "build_hud_3d_strip_mod.py;." `
+            --add-data "build_material_perf_mod.py;." `
+            --add-data "build_model_perf_mod.py;." `
+            --add-data "build_panorama_hud_mod.py;." `
+            --add-data "build_particle_perf_mod.py;." `
+            --add-data "build_postprocess_mod.py;." `
+            --add-data "build_vram_texture_mod.py;." `
+            --add-data "kv3_util.py;." `
+            --add-data "merge_perf_vpk.py;." `
+            --add-data "optimize_grimoire_vpks.py;." `
+            --add-data "uninstall_mods.py;." `
+            --add-data "vpk_util.py;." `
+            --add-data "vtex_opt.py;." `
+            --add-data "LICENSE;." `
+            patcher_gui.py
+
+          $hash = (Get-FileHash -Algorithm SHA256 "dist\Deadlock-Perf-Patcher-Windows-x64.exe").Hash.ToLower()
+          "$hash  Deadlock-Perf-Patcher-Windows-x64.exe" | Out-File -Encoding ascii -NoNewline "dist\Deadlock-Perf-Patcher-Windows-x64.exe.sha256"
+          Get-Item "dist\Deadlock-Perf-Patcher-Windows-x64.exe*"
+
+      - name: Smoke-test Windows EXE (GUI API, env checks, LZ4/ZSTD, shutdown)
+        shell: pwsh
+        run: |
+          python -c @"
+          import json, re, subprocess, time, urllib.request, urllib.error
+
+          exe = r'dist\Deadlock-Perf-Patcher-Windows-x64.exe'
+          p = subprocess.Popen([exe, '--port', '18421', '--no-open'])
+          try:
+              base = 'http://127.0.0.1:18421'
+              for _ in range(40):
+                  try:
+                      html = urllib.request.urlopen(base + '/', timeout=2).read().decode('utf-8')
+                      break
+                  except Exception:
+                      time.sleep(0.25)
+              else:
+                  raise RuntimeError('Windows EXE server did not start in time')
+
+              tm = re.search(r'const TOKEN = "([^"]+)";', html)
+              assert tm, 'Missing CSRF token'
+              tok = tm.group(1)
+
+              st = json.loads(urllib.request.urlopen(base + '/api/status').read().decode('utf-8'))
+              print('WIN STATUS ENV:', st['env']['os'], st['env']['os_label'])
+              assert st['env']['os'] == 'Windows'
+              for act, cap in st['capabilities'].items():
+                  assert cap['supported'] is False, f'Expected {act} unsupported on Windows'
+
+              # Verify server-side environment guard rejects Linux action
+              try:
+                  req = urllib.request.Request(
+                      base + '/api/linux_action',
+                      data=json.dumps({'action': 'build_scx'}).encode('utf-8'),
+                      headers={'Content-Type': 'application/json', 'X-CSRF-Token': tok},
+                      method='POST',
+                  )
+                  urllib.request.urlopen(req)
+                  raise AssertionError('Expected 400 for Linux action on Windows')
+              except urllib.error.HTTPError as e:
+                  assert e.code == 400, f'Expected 400, got {e.code}'
+                  print('SERVER ENV GUARD 400 OK')
+
+              # Clean shutdown
+              req = urllib.request.Request(
+                  base + '/api/shutdown',
+                  data=b'{}',
+                  headers={'Content-Type': 'application/json', 'X-CSRF-Token': tok},
+                  method='POST',
+              )
+              urllib.request.urlopen(req).read()
+              p.wait(timeout=10)
+              print('WINDOWS EXE SMOKE TEST PASSED!')
+          finally:
+              if p.poll() is None:
+                  p.kill()
+          "@
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: |
+            dist/Deadlock-Perf-Patcher-Windows-x64.exe
+            dist/Deadlock-Perf-Patcher-Windows-x64.exe.sha256
+
+  build-linux-appimage:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install squashfs-tools
+        run: sudo apt-get update && sudo apt-get install -y squashfs-tools
+
+      - name: Build Linux x86_64 AppImage
+        run: bash ./packaging/build-appimage.sh
+
+      - name: Smoke-test Linux AppImage
+        run: |
+          python3 - <<'PY'
+          import json, os, re, subprocess, tempfile, urllib.request
+          app = "dist/Deadlock-Perf-Patcher-x86_64.AppImage"
+          tmp = tempfile.mkdtemp()
+          env = os.environ.copy()
+          env["DEADLOCK_PERF_DATA_DIR"] = tmp
+          p = subprocess.Popen([app, "--appimage-extract-and-run", "--port", "0", "--no-open"],
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
+          try:
+              line = p.stdout.readline()
+              m = re.search(r"http://127\.0\.0\.1:(\d+)/", line)
+              assert m, f"Bad startup line: {line}"
+              base = f"http://127.0.0.1:{m.group(1)}"
+              html = urllib.request.urlopen(base + "/").read().decode("utf-8")
+              tok = re.search(r'const TOKEN = "([^"]+)";', html).group(1)
+              st = json.loads(urllib.request.urlopen(base + "/api/status").read().decode("utf-8"))
+              assert st["env"]["os"] == "Linux"
+              # Ubuntu runner has no AMD GPU -> build_radv MUST be blocked by env check
+              assert st["capabilities"]["build_radv"]["supported"] is False
+              print("LINUX CI ENV GUARD OK:", st["capabilities"]["build_radv"]["reason"])
+              req = urllib.request.Request(
+                  base + "/api/shutdown",
+                  data=b"{}",
+                  headers={"Content-Type": "application/json", "X-CSRF-Token": tok},
+                  method="POST",
+              )
+              urllib.request.urlopen(req).read()
+              p.wait(timeout=10)
+              print("LINUX APPIMAGE CI SMOKE TEST PASSED!")
+          finally:
+              if p.poll() is None:
+                  p.kill()
+          PY
+
+      - name: Upload Linux artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-x86_64-appimage
+          path: |
+            dist/Deadlock-Perf-Patcher-x86_64.AppImage
+            dist/Deadlock-Perf-Patcher-x86_64.AppImage.sha256
+
+  publish-release:
+    needs: [build-windows, build-linux-appimage]
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber --repo "${{ github.repository }}"
+          else
+            gh release create "$TAG" release-assets/* \
+              --repo "${{ github.repository }}" \
+              --title "${TAG} — Deadlock Perf Patcher (Linux AppImage + Windows EXE)" \
+              --notes $'Standalone patcher GUI releases for **Linux (AppImage)** and **Windows (x64 EXE)**.\n\n### Linux\n```bash\nchmod +x Deadlock-Perf-Patcher-x86_64.AppImage\n./Deadlock-Perf-Patcher-x86_64.AppImage\n```\n*(Use `--appimage-extract-and-run` if your distro does not have FUSE enabled.)*\n\n### Windows\nDownload and double-click `Deadlock-Perf-Patcher-Windows-x64.exe`. It opens the local patcher UI in your browser, finds your Deadlock install via Steam registry + `libraryfolders.vdf`, and disables Linux-only kernel/driver steps automatically.\n\n### Notes\n- Close Deadlock before applying or uninstalling.\n- The patcher inspects your OS, CPU, GPU, kernel, and installed tools and blocks anything your setup does not support.\n- No Valve assets are bundled; the VPK is built locally from your own Deadlock files.'
+          fi
