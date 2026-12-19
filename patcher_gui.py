@@ -1629,6 +1629,12 @@ def run_internal_script(script_name: str, script_args: List[str]) -> int:
 
 
 def main() -> None:
+    # Under PyInstaller --noconsole on Windows, sys.stdout/stderr can be None unless piped
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")
+
     # Fast internal dispatch for PyInstaller frozen child processes
     if len(sys.argv) >= 3 and sys.argv[1] == "--run-script":
         sys.exit(run_internal_script(sys.argv[2], sys.argv[3:]))

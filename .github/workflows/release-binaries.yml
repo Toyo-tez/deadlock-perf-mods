@@ -69,13 +69,27 @@ jobs:
         shell: pwsh
         run: |
           python -c @"
-          import json, re, subprocess, time, urllib.request, urllib.error
+          import json, re, subprocess, time, urllib.request, urllib.error, kv3_util
+
+          # 1. Verify kv3_util LZ4 + ZSTD fallback works natively on Windows
+          raw = b'deadlock_win_kv3_test_' * 30
+          assert kv3_util._lz4_decompress(kv3_util._lz4_compress(raw), len(raw)) == raw
+          import zstandard
+          zcomp = zstandard.ZstdCompressor().compress(raw)
+          assert kv3_util._zstd_decompress(zcomp, len(raw)) == raw
+          print('WINDOWS KV3 LZ4+ZSTD OK')
 
           exe = r'dist\Deadlock-Perf-Patcher-Windows-x64.exe'
-          p = subprocess.Popen([exe, '--port', '18421', '--no-open'])
+          p = subprocess.Popen(
+              [exe, '--port', '18421', '--no-open'],
+              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+          )
           try:
               base = 'http://127.0.0.1:18421'
-              for _ in range(40):
+              for _ in range(80):
+                  if p.poll() is not None:
+                      out = p.stdout.read() if p.stdout else ''
+                      raise RuntimeError(f'Windows EXE exited early (rc={p.returncode}): {out}')
                   try:
                       html = urllib.request.urlopen(base + '/', timeout=2).read().decode('utf-8')
                       break
