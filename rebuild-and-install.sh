@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-MOD_DIR="$HOME/deadlock-perf-mods"
-INSTALL_DIR="$HOME/.local/share/Steam/steamapps/common/Deadlock/game/citadel/perf_mods"
+MOD_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+CITADEL_DIR="${DEADLOCK_CITADEL:-$HOME/.local/share/Steam/steamapps/common/Deadlock/game/citadel}"
+INSTALL_DIR="$CITADEL_DIR/perf_mods"
+export DEADLOCK_CITADEL="$CITADEL_DIR"
 
 if pgrep -fi '(^|[/\\])deadlock\.exe(\s|$)' >/dev/null 2>&1; then
     echo "ERROR: Close Deadlock before rebuilding/installing performance VPKs."
     exit 1
 fi
 
-PY="/usr/bin/python3"
+PY="${PYTHON:-python3}"
 
 echo "==> Merging SearchPath & Native 1080p High-FPS profile into gameinfo.gi..."
 "$PY" "$MOD_DIR/apply_gameinfo.py"
@@ -45,7 +47,7 @@ echo "==> Building Mod 10: HUD 3D ParticleScenePanel Eliminator..."
 "$PY" "$MOD_DIR/build_hud_3d_strip_mod.py"
 
 echo "==> Merging all modules into ONE chunked mod ($INSTALL_DIR/pak01_dir.vpk)..."
-rm -rf $HOME/.local/share/Steam/steamapps/common/Deadlock/game/citadel/perf_hud
+rm -rf "$CITADEL_DIR/perf_hud"
 "$PY" "$MOD_DIR/merge_perf_vpk.py"
 
 echo "==> Done! Installed unified VPK:"

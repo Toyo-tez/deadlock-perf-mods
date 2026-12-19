@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-MOD_DIR="$HOME/deadlock-perf-mods"
+MOD_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+CITADEL_DIR="${DEADLOCK_CITADEL:-$HOME/.local/share/Steam/steamapps/common/Deadlock/game/citadel}"
 GRIMOIRE_BAK="$MOD_DIR/grimoire-orig-backups"
-HUD_INSTALL_DIR="$HOME/.local/share/Steam/steamapps/common/Deadlock/game/citadel/perf_hud"
-INSTALL_DIR="$HOME/.local/share/Steam/steamapps/common/Deadlock/game/citadel/perf_mods"
-GAMEINFO="$HOME/.local/share/Steam/steamapps/common/Deadlock/game/citadel/gameinfo.gi"
+HUD_INSTALL_DIR="$CITADEL_DIR/perf_hud"
+INSTALL_DIR="$CITADEL_DIR/perf_mods"
+GAMEINFO="$CITADEL_DIR/gameinfo.gi"
 
 if pgrep -fi '(^|[/\\])deadlock\.exe(\s|$)' >/dev/null 2>&1; then
     echo "ERROR: Close Deadlock before uninstalling performance mods."

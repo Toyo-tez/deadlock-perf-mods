@@ -25,10 +25,10 @@ from typing import Dict, List, Tuple
 
 from vpk_util import VPK_SIGNATURE, VpkReader, split_vpk_path
 
-DIST_DIR = os.path.expanduser("~/deadlock-perf-mods/dist")
+DIST_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dist")
 OUT_PREFIX = os.path.join(DIST_DIR, "pak01_deadlock_perf_unified")
 OUT_DIR_VPK = OUT_PREFIX + "_dir.vpk"
-INSTALL_DIR = os.path.expanduser("~/.local/share/Steam/steamapps/common/Deadlock/game/citadel/perf_mods")
+INSTALL_DIR = os.path.join(os.environ.get("DEADLOCK_CITADEL", os.path.expanduser("~/.local/share/Steam/steamapps/common/Deadlock/game/citadel")), "perf_mods")
 CHUNK_LIMIT_BYTES = 256 * 1024 * 1024  # 256 MiB per archive chunk (well below 2 GiB!)
 
 # Ordered list of module VPKs to merge (later entries win on any path collision)

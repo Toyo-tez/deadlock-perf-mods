@@ -1,23 +1,27 @@
-# Heroic #3 Blueprint: `winevulkan` Win64 Batched Command-Ring (Including `vkUpdateDescriptorSetWithTemplate`)
+# Blueprint: `winevulkan` Win64 batched command ring
 
-**Status:** `BLOCKED_ON_MINGW_SYSROOT` (`x86_64-w64-mingw32-gcc` is not installed on this host, so building a PE64 `winevulkan.dll` requires `sudo pacman -S mingw-w64-gcc` + GE-Proton11-11 Wine source).
+**Status:** Not yet built (`x86_64-w64-mingw32-gcc` is not installed on the test machine; building a PE64 `winevulkan.dll` needs `mingw-w64-gcc` and the matching Wine source tree).
 
-## Empirical Justification (Verified Against `perf_samples.txt` & `objdump`)
-- On `VKRenderThread` (`tid=104038` primary `7.95%`, `tid=104061` `3.40%`, `tid=104060` `3.38%`), `__wine_unix_call_dispatcher` (`ntdll.so`) + `winevulkan.{dll,so}` consumes **`14.74%` of primary `tid=104038`** and **`~9.3%` of helper threads** (`1.97%` global CPU).
-- Round 4 (`patch_ntdll_mxcsr.py`) proved the per-call Zen 3 Win64↔Unix ABI boundary cannot be shortened; amortization (batching N calls per Unix crossing) is the only path forward.
-- Resolving all `winevulkan.dll` samples proves:
-  - Void `vkCmd*` calls = **`80.4%`** (`82/102`),
-  - Void **`vkUpdateDescriptorSetWithTemplate`** = **`14.7%`** (`15/102`, `#1` single function in `winevulkan.dll`!),
-  - Combined batchable share = **`95.1%`**.
-- `36.6%` (`30/82`) of `vkCmd*` calls pass caller-stack pointers (`vkCmdBindDescriptorSets`, `vkCmdBindVertexBuffers`, `vkCmdSetViewportWithCountEXT`, `vkCmdSetScissorWithCountEXT`, `vkCmdBeginRenderingKHR`, `vkCmdPushConstants`). Deep-copying small variable payloads into the per-`VkCommandBuffer` ring is mandatory (flushing on pointer commands would defeat batching).
+## What `perf` showed
 
-## Exact Patch Architecture (`dlls/winevulkan/make_vulkan`)
+On `VKRenderThread` (primary `7.95%` global CPU, two helpers at `3.40%` and `3.38%`), `__wine_unix_call_dispatcher` (`ntdll.so`) plus `winevulkan.{dll,so}` takes `14.74%` of the primary render thread and around `9.3%` of each helper (`1.97%` global CPU).
+
+Earlier testing showed we cannot shave the per-call Zen 3 Win64-to-Unix transition itself, so batching multiple Vulkan calls into a single Unix crossing is the remaining lever. Breaking down all `winevulkan.dll` samples:
+- Void `vkCmd*` calls: `80.4%` (`82/102`)
+- Void `vkUpdateDescriptorSetWithTemplate`: `14.7%` (`15/102`, the single hottest function in `winevulkan.dll`)
+- Combined batchable share: `95.1%`
+
+`36.6%` (`30/82`) of `vkCmd*` calls pass caller-stack pointers (`vkCmdBindDescriptorSets`, `vkCmdBindVertexBuffers`, `vkCmdSetViewportWithCountEXT`, `vkCmdSetScissorWithCountEXT`, `vkCmdBeginRenderingKHR`, `vkCmdPushConstants`). Those small payloads have to be deep-copied into the ring buffer, otherwise flushing on pointer commands wipes out the batching gain.
+
+## Patch layout (`dlls/winevulkan/make_vulkan`)
+
 1. Attach a 64 KiB bump-allocated ring buffer (`struct wine_cmd_ring`) to each client-side `VkCommandBuffer` wrapper in `winevulkan.dll`.
-2. In `make_vulkan`, emit inline PE64 ring-append stubs for:
-   - Top void `vkCmd*` calls (deep-copying `pDynamicOffsets`, `pViewports`, `pScissors`, `pBuffers`/`pOffsets`, `pValues` push constants, `VkRenderingInfoKHR`),
-   - Void `vkUpdateDescriptorSetWithTemplate` (deep-copying `template->data_size` bytes captured during `vkCreateDescriptorUpdateTemplate`, flushed prior to `vkCmdBindDescriptorSets` / `vkQueueSubmit`).
-3. Mandatory flush hooks: `vkEndCommandBuffer`, `vkCmdExecuteCommands` (flush secondary buffers first), `vkResetCommandBuffer`, `vkResetCommandPool`, `vkFreeCommandBuffers`, `vkDestroyCommandPool`, `vkQueueSubmit` / `vkQueueSubmit2`.
-4. Compile `winevulkan.so` with `-DWINE_NO_TRACE_MSGS` to strip `__wine_dbch_vulkan` runtime branch checks from `thunk64_vkAllocateDescriptorSets` (`35.1%` of `winevulkan.so`) and `thunk64_vkResetCommandBuffer` (`12.6%`).
+2. Emit inline PE64 ring-append stubs in `make_vulkan` for:
+   - The hot void `vkCmd*` calls (deep-copying `pDynamicOffsets`, `pViewports`, `pScissors`, `pBuffers`/`pOffsets`, `pValues`, and `VkRenderingInfoKHR`).
+   - Void `vkUpdateDescriptorSetWithTemplate` (deep-copying `template->data_size` bytes captured in `vkCreateDescriptorUpdateTemplate`, flushed before `vkCmdBindDescriptorSets` or `vkQueueSubmit`).
+3. Flush on `vkEndCommandBuffer`, `vkCmdExecuteCommands` (flush secondary buffers first), `vkResetCommandBuffer`, `vkResetCommandPool`, `vkFreeCommandBuffers`, `vkDestroyCommandPool`, and `vkQueueSubmit` / `vkQueueSubmit2`.
+4. Compile `winevulkan.so` with `-DWINE_NO_TRACE_MSGS` to drop `__wine_dbch_vulkan` checks in `thunk64_vkAllocateDescriptorSets` (`35.1%` of `winevulkan.so`) and `thunk64_vkResetCommandBuffer` (`12.6%`).
 
-## Next Step When Ready to Build
-Install `mingw-w64-gcc`, clone Valve/GE-Proton11-11 Wine source matching `GE-Proton11-11-deadlock`, apply the `make_vulkan` generator patch, back up `winevulkan.dll` & `winevulkan.so` to `.hoppcx-orig`, and run an interleaved 3-round `+timedemoquit` A/B test with `perf` confirming `ntdll.so` crossings drop `>70%`.
+## When ready to build
+
+Install `mingw-w64-gcc`, pull the Wine tree matching your Proton build, patch `make_vulkan`, back up `winevulkan.dll` and `winevulkan.so`, and run a 3-round interleaved `+timedemoquit` A/B with `perf` to check that `ntdll.so` crossings drop by more than 70%.

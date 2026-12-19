@@ -36,7 +36,7 @@ from typing import Dict, List, Optional, Set, Tuple
 from kv3_util import parse_kv3
 from vpk_util import VpkReader, parse_vrf, write_vpk_v2
 
-DEADLOCK_CITADEL = os.path.expanduser("~/.local/share/Steam/steamapps/common/Deadlock/game/citadel")
+DEADLOCK_CITADEL = os.environ.get("DEADLOCK_CITADEL", os.path.expanduser("~/.local/share/Steam/steamapps/common/Deadlock/game/citadel"))
 CSDK_ROOT = os.path.expanduser("~/Projects/Reduced_CSDK_13")
 CSDK_RC = os.path.join(CSDK_ROOT, "game/bin/win64/resourcecompiler.exe")
 ADDON_NAME = "perf_multilod_build"
@@ -45,7 +45,7 @@ ADDON_GAME = os.path.join(CSDK_ROOT, "game/citadel_addons", ADDON_NAME)
 S2V_CLI = os.path.expanduser("~/.local/bin/Source2Viewer-CLI")
 BLENDER = os.path.expanduser("~/.local/bin/blender")
 WORK_TMP = "/tmp/deadlock_multilod_work"
-OUT_VPK = os.path.expanduser("~/deadlock-perf-mods/dist/pak08_multilod_models_dir.vpk")
+OUT_VPK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dist", "pak08_multilod_models_dir.vpk")
 
 MIN_MODEL_BYTES = 1_000_000  # 1.0 MB+ single-LOD static world/prop models
 EXCLUDE_TOKENS = (

@@ -28,8 +28,8 @@ from typing import Dict, Set
 from kv3_util import KV3Node, parse_kv3, serialize_kv3_v4
 from vpk_util import VpkReader, build_vrf, parse_vrf, write_vpk_v2
 
-DEADLOCK_CITADEL = os.path.expanduser("~/.local/share/Steam/steamapps/common/Deadlock/game/citadel")
-OUT_VPK = os.path.expanduser("~/deadlock-perf-mods/dist/pak09_animgraph2_ik_dir.vpk")
+DEADLOCK_CITADEL = os.environ.get("DEADLOCK_CITADEL", os.path.expanduser("~/.local/share/Steam/steamapps/common/Deadlock/game/citadel"))
+OUT_VPK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dist", "pak09_animgraph2_ik_dir.vpk")
 
 HERO_BYPASS_BONES = ("ankle", "foot", "toe", "leg", "head", "neck")
 _NODE_IDX_KEY_RE = re.compile(r"NodeIdx[0-9A-Z]*$")

@@ -44,8 +44,8 @@ from vtex_opt import (
     trim_vtex_mips_lossless,
 )
 
-DEADLOCK_CITADEL = os.path.expanduser("~/.local/share/Steam/steamapps/common/Deadlock/game/citadel")
-OUT_VPK = os.path.expanduser("~/deadlock-perf-mods/dist/pak02_vram_texture_opt_dir.vpk")
+DEADLOCK_CITADEL = os.environ.get("DEADLOCK_CITADEL", os.path.expanduser("~/.local/share/Steam/steamapps/common/Deadlock/game/citadel"))
+OUT_VPK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dist", "pak02_vram_texture_opt_dir.vpk")
 
 _VMAT_PARAM_RE = re.compile(r"_vmat_(g_t[a-z0-9_]+)_[0-9a-f]{6,10}\.vtex_c$")
 _VTEX_SUFFIX_RE = re.compile(

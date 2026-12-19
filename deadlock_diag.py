@@ -40,9 +40,9 @@ import time
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
-MOD_DIR = os.path.expanduser("~/deadlock-perf-mods")
+MOD_DIR = os.path.dirname(os.path.abspath(__file__))
 DIAG_DIR = os.path.join(MOD_DIR, "diag_logs")
-CITADEL_DIR = os.path.expanduser("~/.local/share/Steam/steamapps/common/Deadlock/game/citadel")
+CITADEL_DIR = os.environ.get("DEADLOCK_CITADEL", os.path.expanduser("~/.local/share/Steam/steamapps/common/Deadlock/game/citadel"))
 GAMEINFO_PATH = os.path.join(CITADEL_DIR, "gameinfo.gi")
 CONSOLE_LOG_PATH = os.path.join(CITADEL_DIR, "console.log")
 ADDONS_DIR = os.path.join(CITADEL_DIR, "addons")
