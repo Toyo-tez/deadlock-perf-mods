@@ -2,8 +2,9 @@
 set -euo pipefail
 
 MOD_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+DATA_DIR="${DEADLOCK_PERF_DATA_DIR:-$MOD_DIR}"
 CITADEL_DIR="${DEADLOCK_CITADEL:-$HOME/.local/share/Steam/steamapps/common/Deadlock/game/citadel}"
-GRIMOIRE_BAK="$MOD_DIR/grimoire-orig-backups"
+GRIMOIRE_BAK="$DATA_DIR/grimoire-orig-backups"
 HUD_INSTALL_DIR="$CITADEL_DIR/perf_hud"
 INSTALL_DIR="$CITADEL_DIR/perf_mods"
 GAMEINFO="$CITADEL_DIR/gameinfo.gi"

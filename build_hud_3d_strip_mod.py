@@ -25,7 +25,7 @@ from typing import Dict
 from vpk_util import VpkReader, build_vrf, parse_vrf, write_vpk_v2
 
 DEADLOCK_CITADEL = os.environ.get("DEADLOCK_CITADEL", os.path.expanduser("~/.local/share/Steam/steamapps/common/Deadlock/game/citadel"))
-OUT_VPK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dist", "pak10_hud_3d_strip_dir.vpk")
+OUT_VPK = os.path.join(os.environ.get("DEADLOCK_PERF_DATA_DIR", os.path.dirname(os.path.abspath(__file__))), "dist", "pak10_hud_3d_strip_dir.vpk")
 
 HUD_DECORATIVE_PARTICLES = (
     "particles/ui/ui_player_weapon_stat_mid.vpcf_c",

@@ -109,7 +109,7 @@ def apply_to_file(gameinfo_path: str, create_backup: bool = True) -> None:
     # Backup fresh vanilla gameinfo if our block isn't in it yet
     if create_backup and START_MARKER not in txt and "Uncapped High-FPS" not in txt:
         stamp = time.strftime("%Y%m%d-%H%M")
-        bak = os.path.join(os.path.dirname(os.path.abspath(__file__)), f"gameinfo.gi.valve-{stamp}.bak")
+        bak = os.path.join(os.environ.get("DEADLOCK_PERF_DATA_DIR", os.path.dirname(os.path.abspath(__file__))), f"gameinfo.gi.valve-{stamp}.bak")
         shutil.copy2(gameinfo_path, bak)
         print(f"Saved clean Valve gameinfo.gi backup to {bak}")
 

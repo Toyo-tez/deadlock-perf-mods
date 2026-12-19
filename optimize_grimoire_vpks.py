@@ -47,7 +47,7 @@ from build_hud_3d_strip_mod import append_vcss_rule
 
 DEADLOCK_CITADEL = os.environ.get("DEADLOCK_CITADEL", os.path.expanduser("~/.local/share/Steam/steamapps/common/Deadlock/game/citadel"))
 ADDONS_DIR = os.path.join(os.environ.get("DEADLOCK_CITADEL", os.path.expanduser("~/.local/share/Steam/steamapps/common/Deadlock/game/citadel")), "addons")
-BACKUP_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "grimoire-orig-backups")
+BACKUP_DIR = os.path.join(os.environ.get("DEADLOCK_PERF_DATA_DIR", os.path.dirname(os.path.abspath(__file__))), "grimoire-orig-backups")
 BACKUP_SHA_DIR = os.path.join(BACKUP_DIR, "by-sha256")
 MANIFEST_PATH = os.path.join(BACKUP_DIR, "optimized-manifest.json")
 GRIMOIRE_META = os.path.expanduser("~/.config/grimoire/mod-metadata.json")

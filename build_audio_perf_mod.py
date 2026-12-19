@@ -38,7 +38,7 @@ from kv3_util import parse_kv3, serialize_kv3_v4
 from vpk_util import VpkReader, build_vrf, parse_vrf, write_vpk_v2
 
 DEADLOCK_CITADEL = os.environ.get("DEADLOCK_CITADEL", os.path.expanduser("~/.local/share/Steam/steamapps/common/Deadlock/game/citadel"))
-OUT_VPK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dist", "pak05_audio_perf_dir.vpk")
+OUT_VPK = os.path.join(os.environ.get("DEADLOCK_PERF_DATA_DIR", os.path.dirname(os.path.abspath(__file__))), "dist", "pak05_audio_perf_dir.vpk")
 
 # Pure GUI debug, FFT-spectrum, & telemetry-only VU-meter commands (write no audio submix) safe to strip
 STRIP_MIX_COMMANDS = {

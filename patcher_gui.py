@@ -33,8 +33,31 @@ from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, urlparse
 
 REPO_DIR = os.path.dirname(os.path.abspath(__file__))
+DATA_DIR = os.path.abspath(os.path.expanduser(os.environ.get("DEADLOCK_PERF_DATA_DIR", REPO_DIR)))
 IS_LINUX = platform.system() == "Linux"
 CSRF_TOKEN = secrets.token_urlsafe(24)
+
+
+def sync_runtime_files_to_data_dir() -> None:
+    """When running from a read-only AppImage, sync helper scripts & buildable sources to writable DATA_DIR."""
+    if os.path.abspath(DATA_DIR) == os.path.abspath(REPO_DIR):
+        return
+    os.makedirs(DATA_DIR, exist_ok=True)
+    for fn in ("deadlock-diag-wrap.sh", "deadlock_diag.py", "apply-round6-heroic-system.sh", "deadlock-gamemode.sh"):
+        src = os.path.join(REPO_DIR, fn)
+        dst = os.path.join(DATA_DIR, fn)
+        if os.path.isfile(src):
+            shutil.copy2(src, dst)
+    for rel_dir in (os.path.join("heroic_builds", "scx_source2"), os.path.join("heroic_builds", "radv_patches")):
+        src_d = os.path.join(REPO_DIR, rel_dir)
+        dst_d = os.path.join(DATA_DIR, rel_dir)
+        if os.path.isdir(src_d):
+            os.makedirs(dst_d, exist_ok=True)
+            for fn in os.listdir(src_d):
+                sp = os.path.join(src_d, fn)
+                dp = os.path.join(dst_d, fn)
+                if os.path.isfile(sp):
+                    shutil.copy2(sp, dp)
 
 # Allowlisted Source 2 VPK mod modules (order matches merge precedence)
 MODULES: List[Dict[str, str]] = [
@@ -211,7 +234,7 @@ def get_system_status(citadel_dir: str) -> Dict[str, Any]:
 
     linux_info: Dict[str, Any] = {"supported": IS_LINUX}
     if IS_LINUX:
-        scx_bin = os.path.join(REPO_DIR, "heroic_builds", "scx_source2", "scx_source2")
+        scx_bin = os.path.join(DATA_DIR, "heroic_builds", "scx_source2", "scx_source2")
         scx_built = os.path.isfile(scx_bin) and os.access(scx_bin, os.X_OK)
         scx_ops = ""
         try:
@@ -219,7 +242,7 @@ def get_system_status(citadel_dir: str) -> Dict[str, Any]:
                 scx_ops = f.read().strip()
         except OSError:
             pass
-        radv_icd = os.path.join(REPO_DIR, "heroic_builds", "radv_heroic", "radeon_icd.deadlock.json")
+        radv_icd = os.path.join(DATA_DIR, "heroic_builds", "radv_heroic", "radeon_icd.deadlock.json")
         radv_built = os.path.isfile(radv_icd)
         qos_active = False
         qos_dmem = ""
@@ -256,7 +279,7 @@ def get_system_status(citadel_dir: str) -> Dict[str, Any]:
             }
         )
 
-    wrap_path = os.path.join(REPO_DIR, "deadlock-diag-wrap.sh")
+    wrap_path = os.path.join(DATA_DIR, "deadlock-diag-wrap.sh")
     launch_opts = (
         f'LD_PRELOAD="" DISABLE_VK_LAYER_VALVE_steam_overlay_1=1 PROTON_USE_XALIA=0 '
         f'MESA_SHADER_CACHE_MAX_SIZE=12G PROTON_ENABLE_WAYLAND=1 WINE_QPC_TSC_UNORDERED=1 '
@@ -1085,7 +1108,7 @@ class PatcherHandler(BaseHTTPRequestHandler):
                 return
 
             py = sys.executable or "python3"
-            env = {"DEADLOCK_CITADEL": citadel}
+            env = {"DEADLOCK_CITADEL": citadel, "DEADLOCK_PERF_DATA_DIR": DATA_DIR}
             steps: List[Tuple[str, List[str], Dict[str, str], str]] = []
 
             if patch_gi:
@@ -1128,7 +1151,7 @@ class PatcherHandler(BaseHTTPRequestHandler):
             def clean_unselected(log_fn: Any) -> None:
                 if not sel_ids:
                     return
-                dist_dir = os.path.join(REPO_DIR, "dist")
+                dist_dir = os.path.join(DATA_DIR, "dist")
                 os.makedirs(dist_dir, exist_ok=True)
                 for m in MODULES:
                     if m["vpk"] not in selected_vpks:
@@ -1172,7 +1195,7 @@ class PatcherHandler(BaseHTTPRequestHandler):
                 (
                     "Uninstall mods & restore gameinfo.gi",
                     ["bash", os.path.join(REPO_DIR, "uninstall.sh")],
-                    {"DEADLOCK_CITADEL": citadel},
+                    {"DEADLOCK_CITADEL": citadel, "DEADLOCK_PERF_DATA_DIR": DATA_DIR},
                     REPO_DIR,
                 )
             ]
@@ -1185,32 +1208,34 @@ class PatcherHandler(BaseHTTPRequestHandler):
                 self._send_json({"error": "Linux-only action."}, HTTPStatus.BAD_REQUEST)
                 return
             action = str(data.get("action", ""))
+            sync_runtime_files_to_data_dir()
+            env_data = {"DEADLOCK_PERF_DATA_DIR": DATA_DIR}
             if action == "build_scx":
-                scx_dir = os.path.join(REPO_DIR, "heroic_builds", "scx_source2")
+                scx_dir = os.path.join(DATA_DIR, "heroic_builds", "scx_source2")
                 steps = [
-                    ("Compile scx_source2 BPF scheduler", ["make", "-C", scx_dir], {}, REPO_DIR),
-                    ("Detect CPU topology", [os.path.join(scx_dir, "scx_source2"), "--print-topology"], {}, REPO_DIR),
+                    ("Compile scx_source2 BPF scheduler", ["make", "-C", scx_dir], env_data, DATA_DIR),
+                    ("Detect CPU topology", [os.path.join(scx_dir, "scx_source2"), "--print-topology"], env_data, DATA_DIR),
                 ]
                 ok, msg = JOBS.start("Build scx_source2", steps)
             elif action == "build_radv":
-                script = os.path.join(REPO_DIR, "heroic_builds", "radv_patches", "build-radv-heroic.sh")
-                steps = [("Build patched Mesa RADV (ThinLTO + -march=native)", ["bash", script, "--no-pgo"], {}, REPO_DIR)]
+                script = os.path.join(DATA_DIR, "heroic_builds", "radv_patches", "build-radv-heroic.sh")
+                steps = [("Build patched Mesa RADV (ThinLTO + -march=native)", ["bash", script, "--no-pgo"], env_data, DATA_DIR)]
                 ok, msg = JOBS.start("Build Patched Mesa RADV", steps)
             elif action == "apply_system":
                 pkexec = shutil.which("pkexec")
                 if not pkexec:
                     self._send_json({"error": "pkexec not found; run apply-round6-heroic-system.sh with sudo in a terminal."}, HTTPStatus.BAD_REQUEST)
                     return
-                argv = [pkexec, "bash", os.path.join(REPO_DIR, "apply-round6-heroic-system.sh")]
+                argv = [pkexec, "bash", os.path.join(DATA_DIR, "apply-round6-heroic-system.sh")]
                 if data.get("enable_scx"):
                     argv.append("--enable-scx-source2")
                 if data.get("allow_perf"):
                     argv.append("--allow-perf")
-                steps = [("Apply Linux 7.x dmem VRAM QoS & System Tuning (pkexec)", argv, {}, REPO_DIR)]
+                steps = [("Apply Linux 7.x dmem VRAM QoS & System Tuning (pkexec)", argv, env_data, DATA_DIR)]
                 ok, msg = JOBS.start("Apply Linux System Tuning", steps)
             elif action == "diag_once":
                 py = sys.executable or "python3"
-                steps = [("Capture Live Diagnostics Snapshot", [py, os.path.join(REPO_DIR, "deadlock_diag.py"), "--once"], {}, REPO_DIR)]
+                steps = [("Capture Live Diagnostics Snapshot", [py, os.path.join(DATA_DIR, "deadlock_diag.py"), "--once"], env_data, DATA_DIR)]
                 ok, msg = JOBS.start("Diagnostics Snapshot", steps)
             else:
                 self._send_json({"error": f"Unknown Linux action: {action}"}, HTTPStatus.BAD_REQUEST)
@@ -1227,6 +1252,7 @@ def main() -> None:
     ap.add_argument("--no-open", action="store_true", help="Do not automatically open a browser tab.")
     args = ap.parse_args()
 
+    sync_runtime_files_to_data_dir()
     server = ThreadingHTTPServer(("127.0.0.1", args.port), PatcherHandler)
     port = server.server_address[1]
     url = f"http://127.0.0.1:{port}/"

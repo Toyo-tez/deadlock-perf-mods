@@ -45,7 +45,7 @@ ADDON_GAME = os.path.join(CSDK_ROOT, "game/citadel_addons", ADDON_NAME)
 S2V_CLI = os.path.expanduser("~/.local/bin/Source2Viewer-CLI")
 BLENDER = os.path.expanduser("~/.local/bin/blender")
 WORK_TMP = "/tmp/deadlock_multilod_work"
-OUT_VPK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dist", "pak08_multilod_models_dir.vpk")
+OUT_VPK = os.path.join(os.environ.get("DEADLOCK_PERF_DATA_DIR", os.path.dirname(os.path.abspath(__file__))), "dist", "pak08_multilod_models_dir.vpk")
 
 MIN_MODEL_BYTES = 1_000_000  # 1.0 MB+ single-LOD static world/prop models
 EXCLUDE_TOKENS = (

@@ -1,5 +1,7 @@
-# Compiled VPK outputs & Valve asset backups (never commit copyrighted game assets)
+# Compiled VPK outputs, AppImage build outputs & Valve asset backups (never commit copyrighted game assets)
 dist/
+packaging/build/
+*.AppImage
 grimoire-orig-backups/
 backup-pre-crt-*/
 *.vpk

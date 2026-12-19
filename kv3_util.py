@@ -14,6 +14,7 @@ Design:
 
 import ctypes
 import ctypes.util
+import os
 import struct
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -22,8 +23,44 @@ try:
 except ImportError:
     _zstd = None
 
-_LIBLZ4_PATH = ctypes.util.find_library("lz4") or "/usr/lib/liblz4.so.1"
-_LIBLZ4 = ctypes.CDLL(_LIBLZ4_PATH)
+
+def _load_cdll(names: List[str]) -> Optional[ctypes.CDLL]:
+    for n in names:
+        if not n:
+            continue
+        try:
+            return ctypes.CDLL(n)
+        except OSError:
+            continue
+    return None
+
+
+_LIBLZ4 = _load_cdll([
+    "liblz4.so.1",
+    ctypes.util.find_library("lz4") or "",
+    os.environ.get("DEADLOCK_LIBLZ4", ""),
+    "/usr/lib/liblz4.so.1",
+    "/usr/lib/x86_64-linux-gnu/liblz4.so.1",
+    "/usr/lib64/liblz4.so.1",
+])
+if _LIBLZ4 is None:
+    raise RuntimeError("Could not load liblz4.so.1 (install lz4 or run via the AppImage)")
+
+_LIBZSTD = None
+if _zstd is None:
+    _LIBZSTD = _load_cdll([
+        os.environ.get("DEADLOCK_LIBZSTD", ""),
+        "libzstd.so.1",
+        ctypes.util.find_library("zstd") or "",
+        "/usr/lib/libzstd.so.1",
+        "/usr/lib/x86_64-linux-gnu/libzstd.so.1",
+        "/usr/lib64/libzstd.so.1",
+    ])
+    if _LIBZSTD is not None:
+        _LIBZSTD.ZSTD_decompress.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t]
+        _LIBZSTD.ZSTD_decompress.restype = ctypes.c_size_t
+        _LIBZSTD.ZSTD_isError.argtypes = [ctypes.c_size_t]
+        _LIBZSTD.ZSTD_isError.restype = ctypes.c_uint
 _LIBLZ4.LZ4_decompress_safe.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int, ctypes.c_int]
 _LIBLZ4.LZ4_decompress_safe.restype = ctypes.c_int
 _LIBLZ4.LZ4_decompress_safe_usingDict.argtypes = [
@@ -184,9 +221,16 @@ def _lz4_compress(src: bytes) -> bytes:
 
 
 def _zstd_decompress(src: bytes, uncomp_size: int) -> bytes:
-    if _zstd is None:
-        raise RuntimeError("Python stdlib compression.zstd not available")
-    out = _zstd.decompress(src)
+    if _zstd is not None:
+        out = _zstd.decompress(src)
+    elif _LIBZSTD is not None:
+        buf = ctypes.create_string_buffer(uncomp_size)
+        rc = _LIBZSTD.ZSTD_decompress(buf, uncomp_size, src, len(src))
+        if _LIBZSTD.ZSTD_isError(rc):
+            raise RuntimeError(f"ZSTD_decompress failed (code={rc})")
+        out = buf.raw[:rc]
+    else:
+        raise RuntimeError("Neither Python 3.14 compression.zstd nor libzstd.so.1 is available")
     if len(out) != uncomp_size:
         raise ValueError(f"ZSTD decompress size mismatch: got {len(out)}, expected {uncomp_size}")
     return out

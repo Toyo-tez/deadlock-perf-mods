@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Deadlock Perf Patcher
+Comment=Local GUI patcher for Deadlock Source 2 performance mods and Linux tuning
+Exec=deadlock-perf-patcher
+Icon=deadlock-perf-patcher
+Categories=Game;Utility;
+Terminal=false

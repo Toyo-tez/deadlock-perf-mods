@@ -6,23 +6,38 @@ This repo only ships scripts and source code. It reads your local Deadlock insta
 
 ---
 
-## Quick start (Patcher GUI)
+## Quick start (AppImage or Patcher GUI)
 
-If you just want to apply the patches without running scripts by hand, launch the local patcher GUI:
+### Option 1: Download the Linux AppImage (easiest)
+
+Grab `Deadlock-Perf-Patcher-x86_64.AppImage` from the [Releases](https://github.com/unkarelian/deadlock-perf-mods/releases/latest) page, make it executable, and run it:
+
+```bash
+chmod +x Deadlock-Perf-Patcher-x86_64.AppImage
+./Deadlock-Perf-Patcher-x86_64.AppImage
+```
+
+Python 3.14, `numpy`, and a fallback `liblz4` are bundled inside the AppImage, so you do not need to install any Python packages or clone this repo. Close Deadlock first, check the `citadel/` path (it scans Steam's `libraryfolders.vdf` automatically), pick which modules you want, and hit **Apply Selected Patches**. Helper scripts and built VPK backups are stored in `~/.local/share/deadlock-perf-mods` so your Steam launch wrapper keeps working after you close the AppImage.
+
+### Option 2: Run from a git clone
 
 ```bash
 ./patcher_gui.py
 ```
 
-It only uses the Python 3 standard library (no `pip`, no `tkinter`, no Qt or GTK) and opens a small loopback web UI on `127.0.0.1` in your browser. Close Deadlock first, check your `citadel/` path (it scans Steam's `libraryfolders.vdf` automatically), pick which modules you want, and hit **Apply Selected Patches**.
-
-From the same window you can also:
+The GUI only uses the Python 3 standard library (`build_vram_texture_mod.py` needs `numpy` and `liblz4`) and opens a loopback web UI on `127.0.0.1` in your browser. From that window you can also:
 - Verify the installed VPK with `Source2Viewer-CLI --test` (if you have it installed)
 - Uninstall everything cleanly and revert `gameinfo.gi`
 - Build `scx_source2` and preview the CPU topology it picked for your chip
 - Build the patched Mesa RADV library
 - Apply the Linux `dmem` VRAM QoS slice via `pkexec`
-- Copy the Steam Launch Options string with your real repo path filled in
+- Copy the Steam Launch Options string with your real path filled in
+
+To build the AppImage yourself from source:
+
+```bash
+bash ./packaging/build-appimage.sh
+```
 
 If you prefer the terminal, run:
 
