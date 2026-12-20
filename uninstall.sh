@@ -40,6 +40,18 @@ if crlf:
 txt = re.sub(r"[^\n]*citadel/perf_mods[^\n]*\n", "", txt)
 txt = re.sub(r"[^\n]*citadel/perf_hud[^\n]*\n", "", txt)
 
+# 1b. Remove the Mod/Write boot-path entries we added in apply_gameinfo.py,
+#     but ONLY if no other non-stock "Game" search path remains (e.g. a
+#     third-party mod manager's `Game citadel/addons`). If such entries
+#     exist, leaving Mod/Write in place is what keeps their
+#     LegacyUserSettingsPathID="MOD" from crashing on user_keys_default.
+non_stock_games = re.findall(r"^[ \t]*Game[ \t]+(\S+)[ \t]*$", txt, re.MULTILINE)
+keep_modwrite = any(g not in ("citadel", "core") for g in non_stock_games)
+if not keep_modwrite:
+    for key in ("citadel", "core"):
+        for kind in ("Mod", "Write"):
+            txt = re.sub(rf"^[ \t]*{kind}[ \t]+{key}[ \t]*\n", "", txt, flags=re.MULTILINE)
+
 # 2. Strip managed ConVars profile block (any Profile variant written by apply_gameinfo.py)
 txt = re.sub(
     r"\n*\t*// ==== [^\n]*Profile[^\n]*\n.*?// ==== End [^\n]*Profile ====\n?",

@@ -77,7 +77,7 @@ The repo includes pure-Python Source 2 binary parsers (`kv3_util.py`, `vpk_util.
 | **Mod 10** | `build_hud_3d_strip_mod.py` | 11 files | Nulls 7 decorative HUD 3D particle panels and collapses `#HeroScenePanel` (shop 3D stutter), `#KillStreakParticlePanel`, and `.stat_fx`. |
 
 Three helper scripts tie the VPK stack together:
-- `apply_gameinfo.py` adds `Game citadel/perf_mods` below `citadel/addons`, sets verified client-only ConVars (`fps_max 141`, dynamic shadow casts off, grass/clutter off), and shrinks the startup `SceneSystem` shadow atlas to 256px D16. It backs up your original `gameinfo.gi` first.
+- `apply_gameinfo.py` adds `Game citadel/perf_mods` below `citadel/addons`, sets verified client-only ConVars (`fps_max 141`, dynamic shadow casts off, grass/clutter off), and shrinks the startup `SceneSystem` shadow atlas to 256px D16. It also declares explicit `Mod`/`Write` entries for `citadel` and `core` in the SearchPaths block — the engine derives path IDs `MOD` and `DEFAULT_WRITE_PATH` from the first `Game` entry, so without these explicit lines the patched `Game citadel/perf_mods` would become `MOD` and the engine would fail to find `user_keys_default` (fatal "unable to read default keybindings configuration"). It backs up your original `gameinfo.gi` first.
 - `optimize_grimoire_vpks.py` runs lossless 1080p caps, particle compilation, and QoLLock CSS/JS trims on any active `citadel/addons/*.vpk` files you use, storing backups in `grimoire-orig-backups/`.
 - `merge_perf_vpk.py` packs whatever modules were built into the single chunked VPK under `citadel/perf_mods/`.
 

@@ -479,6 +479,19 @@ def compute_capabilities(env: Dict[str, Any], scx_built: bool) -> Dict[str, Dict
     }
 
 
+_PROFILE_MARKERS = (
+    "// ==== Sony PVM Noir Retro-Potato Profile",
+    "// ==== End Sony PVM Noir Retro-Potato Profile ====",
+    "// ==== Uncapped High-FPS Readable Profile",
+    "// ==== End Uncapped High-FPS Readable Profile ====",
+)
+
+
+def _has_profile_block(gi_txt: str) -> bool:
+    """True if the managed ConVars profile block is present in gameinfo.gi."""
+    return all(marker in gi_txt for marker in _PROFILE_MARKERS[:2])
+
+
 def get_system_status(citadel_dir: str) -> Dict[str, Any]:
     env = detect_environment()
     citadel_valid = bool(
@@ -504,12 +517,38 @@ def get_system_status(citadel_dir: str) -> Dict[str, Any]:
         vpk_info = f"{total_bytes / (1024 * 1024):.1f} MiB ({mtime})"
 
     gameinfo_patched = False
+    gameinfo_needs_repair = False
+    gameinfo_partially_patched = False
     if citadel_valid:
         gi = os.path.join(citadel_dir, "gameinfo.gi")
         if os.path.isfile(gi):
             try:
                 with open(gi, "r", encoding="utf-8", errors="ignore") as f:
-                    gameinfo_patched = "citadel/perf_mods" in f.read()
+                    gi_txt = f.read()
+                has_our_patch = "citadel/perf_mods" in gi_txt
+                has_profile = _has_profile_block(gi_txt)
+                # The engine derives path IDs MOD / DEFAULT_WRITE_PATH from the
+                # first "Game" entry; without explicit Mod/Write lines for
+                # citadel & core, LegacyUserSettingsPathID="MOD" can't find
+                # user_keys_default → fatal crash. A file that has our patch but
+                # is missing any of these boot paths needs repair.
+                boot_paths_ok = all(
+                    re.search(rf"^[ \t]*{kind}[ \t]+{key}[ \t]*$", gi_txt, re.MULTILINE)
+                    for kind, key in (("Mod", "citadel"), ("Write", "citadel"), ("Mod", "core"), ("Write", "core"))
+                )
+                # Three mutually-exclusive states for files carrying our
+                # SearchPath, so older/stripped installs are never misread as
+                # "Stock":
+                #   Patched            — SearchPath + boot paths + profile block
+                #   Partially patched  — SearchPath + boot paths, but profile
+                #                        block missing (older build / stripped)
+                #   Needs repair       — SearchPath present but boot paths
+                #                        missing (fatal crash risk)
+                gameinfo_patched = has_our_patch and boot_paths_ok and has_profile
+                gameinfo_needs_repair = has_our_patch and not boot_paths_ok
+                gameinfo_partially_patched = (
+                    has_our_patch and boot_paths_ok and not has_profile
+                )
             except OSError:
                 pass
 
@@ -595,6 +634,8 @@ def get_system_status(citadel_dir: str) -> Dict[str, Any]:
         "vpk_installed": vpk_installed,
         "vpk_info": vpk_info,
         "gameinfo_patched": gameinfo_patched,
+        "gameinfo_needs_repair": gameinfo_needs_repair,
+        "gameinfo_partially_patched": gameinfo_partially_patched,
         "s2v_cli": s2v or "",
         "linux": linux_info,
         "launch_opts": launch_opts,
@@ -1192,7 +1233,11 @@ async function refreshStatus() {
   badges.push(STATUS.vpk_installed
     ? `<span class="badge ok">VPK Installed: ${esc(STATUS.vpk_info)}</span>`
     : `<span class="badge">VPK Not Installed</span>`);
-  badges.push(STATUS.gameinfo_patched
+  badges.push(STATUS.gameinfo_needs_repair
+    ? `<span class="badge warn">gameinfo.gi needs repair</span>`
+    : STATUS.gameinfo_partially_patched
+    ? `<span class="badge warn">gameinfo.gi Partially patched</span>`
+    : STATUS.gameinfo_patched
     ? `<span class="badge ok">gameinfo.gi Patched</span>`
     : `<span class="badge">gameinfo.gi Stock</span>`);
 

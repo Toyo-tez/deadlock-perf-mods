@@ -32,6 +32,11 @@ A chronological record of every optimization round, critical bug caught and fixe
      - `panorama_worldpanel_update_culling "true"` culled overhead `C_PointClientUIWorldPanel` mob healthbars.
      - `net_skip_redundant_change_callbacks "true"` risked suppressing HUD state refreshes on dormancy exit.
    - **Fix**: Removed all three from `apply_gameinfo.py` → `gameinfo.gi` and reverted to Valve defaults.
+3. **`user_keys_default` fatal crash after patching `gameinfo.gi` (Dec 2026)**:
+   - Stock `gameinfo.gi` `FileSystem/SearchPaths` has NO `Mod`/`Write` entries. The engine derives path IDs `MOD` and `DEFAULT_WRITE_PATH` from the FIRST `Game` entry, then honors `LegacyUserSettingsPathID = "MOD"` to locate `user_keys_default`.
+   - `apply_gameinfo.py` inserted `Game citadel/perf_mods` directly before `Game citadel` (fallback branch, since stock has no `Game citadel/addons`), making `citadel/perf_mods` the first `Game` entry → `MOD` resolved to `citadel/perf_mods` → `user_keys_default` not found → fatal "unable to read default keybindings configuration".
+   - **Fix**: `apply_gameinfo.py` now also declares explicit active `Mod citadel` / `Write citadel` (after `Game citadel`) and `Mod core` / `Write core` (after `Game core`) lines, so the stock dirs stay the active path IDs regardless of where custom `Game` paths land. Detection regexes are anchored to active (non-comment) lines with `[ \t]*$` so comment lines (`// 3. If no "Mod" key...`) and paths like `Mod citadel/perf_mods` are never matched. Idempotent: re-running is a no-op, and a repair pass restores any missing boot paths.
+   - Uninstallers (`uninstall_mods.py`, `uninstall.sh`) strip the same four lines on revert, but conservatively keep them if any other non-stock `Game` entry (e.g. `Game citadel/addons` from another mod manager) remains — otherwise that third-party mod would hit the same crash.
 
 ## Round 3 — Frontier Research Panel & Ruthless Adversarial Red-Team Audit
 3 parallel research subagents generated **22 novel proposals**; an independent Adversarial Red-Team Auditor verified every single one against PE64 disassembly, `INSG` hashes, `.vnmskel_c` bone arrays, `Source2Viewer-CLI`, `sysfs`, and `hyprctl`:

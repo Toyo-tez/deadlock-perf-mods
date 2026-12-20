@@ -425,6 +425,23 @@ def scan_mod_health() -> Dict[str, Any]:
                 if sz >= 100 * 1048576:
                     large_addons.append({"file": fn, "size_mib": round(sz / 1048576, 1)})
     out["large_addons_ge_100mib"] = large_addons
+
+    # Boot-path health: a custom "Game citadel/..." entry without explicit
+    # Mod/Write entries for citadel & core makes the engine resolve
+    # LegacyUserSettingsPathID="MOD" to that custom path, so user_keys_default
+    # is not found → fatal "unable to read default keybindings configuration".
+    if gi:
+        has_custom_game = bool(re.search(r"^[ \t]*Game[ \t]+citadel/(?!citadel\b|core\b)\S+", gi, re.MULTILINE))
+        has_modwrite = all(
+            re.search(rf"^[ \t]*{kind}[ \t]+{key}[ \t]*$", gi, re.MULTILINE)
+            for kind, key in (("Mod", "citadel"), ("Write", "citadel"), ("Mod", "core"), ("Write", "core"))
+        )
+        out["boot_paths_ok"] = has_modwrite
+        out["boot_paths_warning"] = (
+            "custom Game search path without Mod/Write boot entries — user_keys_default crash risk"
+            if (has_custom_game and not has_modwrite) else ""
+        )
+
     return out
 
 
@@ -761,6 +778,8 @@ def format_snapshot_text(snap: Dict[str, Any]) -> str:
         f"MOD   : vk_unpause={mh.get('vk_unpause_after_dealloc')} | "
         f"tex_budget={mh.get('r_texture_budget_threshold')} | VulkanDefrag={mh.get('vulkan_defrag')}"
     )
+    if mh.get("boot_paths_warning"):
+        lines.append(f"GIWARN: {mh['boot_paths_warning']}")
 
     dp = snap.get("delta_prev") or {}
     if dp.get("vmstat"):

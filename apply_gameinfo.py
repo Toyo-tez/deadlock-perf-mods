@@ -138,6 +138,59 @@ def apply_to_file(gameinfo_path: str, create_backup: bool = True) -> None:
             )
         print("Added `Game citadel/perf_mods` to SearchPaths.")
 
+    # 1c. Ensure Mod/Write boot-path IDs are always declared for citadel & core.
+    #     Stock gameinfo.gi has NO Mod/Write entries; the engine derives path IDs
+    #     MOD and DEFAULT_WRITE_PATH from the FIRST "Game" entry. Putting
+    #     `Game citadel/perf_mods` first makes MOD resolve to citadel/perf_mods,
+    #     so LegacyUserSettingsPathID="MOD" can't find user_keys_default → fatal
+    #     crash. Declaring explicit Mod/Write entries keeps the stock dirs active.
+    def _insert_after_first(pattern: str, insertion: str) -> None:
+        nonlocal txt
+        if re.search(pattern, txt, re.MULTILINE):
+            txt = re.sub(pattern, insertion, txt, count=1, flags=re.MULTILINE)
+
+    # citadel: Mod then Write, directly after the plain "Game citadel" line.
+    # Anchored to active (non-comment) lines with `[ \t]*$` so comment lines
+    # like `// 3. If no "Mod" key...` and paths like `Mod citadel/perf_mods`
+    # are never matched.
+    if not re.search(r"^[ \t]*Mod[ \t]+citadel[ \t]*$", txt, re.MULTILINE):
+        _insert_after_first(
+            r"^([ \t]*Game[ \t]+citadel[ \t]*\n)",
+            r"\1\t\t\tMod\t\tcitadel\n",
+        )
+    if not re.search(r"^[ \t]*Write[ \t]+citadel[ \t]*$", txt, re.MULTILINE):
+        _insert_after_first(
+            r"^([ \t]*Mod[ \t]+citadel[ \t]*\n)",
+            r"\1\t\t\tWrite\t\tcitadel\n",
+        )
+
+    # core: Mod then Write, directly after the plain "Game core" line.
+    if not re.search(r"^[ \t]*Mod[ \t]+core[ \t]*$", txt, re.MULTILINE):
+        _insert_after_first(
+            r"^([ \t]*Game[ \t]+core[ \t]*\n)",
+            r"\1\t\t\tMod\t\tcore\n",
+        )
+    if not re.search(r"^[ \t]*Write[ \t]+core[ \t]*$", txt, re.MULTILINE):
+        _insert_after_first(
+            r"^([ \t]*Mod[ \t]+core[ \t]*\n)",
+            r"\1\t\t\tWrite\t\tcore\n",
+        )
+
+    # 1d. Fail loudly if any of the four required boot-path lines are still
+    #     missing. When `Game citadel` / `Game core` are absent from a
+    #     malformed gameinfo.gi, the _insert_after_first guards silently skip
+    #     insertion, leaving the file worse than stock with no indication.
+    missing_boot = [
+        f"{kind} {key}"
+        for kind, key in (("Mod", "citadel"), ("Write", "citadel"), ("Mod", "core"), ("Write", "core"))
+        if not re.search(rf"^[ \t]*{kind}[ \t]+{key}[ \t]*$", txt, re.MULTILINE)
+    ]
+    if missing_boot:
+        raise RuntimeError(
+            f"Could not ensure boot paths {missing_boot} in {gameinfo_path} "
+            f"(malformed gameinfo.gi: missing 'Game citadel' or 'Game core'?)"
+        )
+
     # 2. Update existing Valve ConVars in place (avoid duplicate keys)
     txt = re.sub(r'^([ \t]*"fps_max"[ \t]+)"[^"]+"', r'\1"141"', txt, count=1, flags=re.MULTILINE)
     txt = re.sub(r'^([ \t]*"fps_max_ui"[ \t]+)"[^"]+"', r'\1"141"', txt, count=1, flags=re.MULTILINE)
